@@ -18,12 +18,17 @@ CREATE TABLE IF NOT EXISTS wallets (
 CREATE TABLE IF NOT EXISTS transactions (
   id INTEGER PRIMARY KEY,
   wallet_id INTEGER NOT NULL REFERENCES wallets(id),
-  type TEXT NOT NULL,              -- 'topup' | 'payment'
+  type TEXT NOT NULL,              -- 'topup' | 'payment' | 'refund'
   amount_cents INTEGER NOT NULL,
   status TEXT NOT NULL,            -- 'completed' | 'failed'
   merchant TEXT,
+  refund_of INTEGER REFERENCES transactions(id),
+  idempotency_key TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_refund_idempotency
+  ON transactions(wallet_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
 `;
 
 function createDb(file = ':memory:') {
