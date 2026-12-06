@@ -32,9 +32,9 @@ module.exports = function paymentRoutes(db) {
 
     let charge = amount;
     if (user.loyalty_tier === 'gold') {
-      charge = amount * (1 - 0.05);
+      charge = Math.round(amount * (1 - 0.05));
     } else if (user.loyalty_tier === 'silver') {
-      charge = amount * (1 - 0.02);
+      charge = Math.round(amount * (1 - 0.02));
     }
 
     if (req.wallet.balance_cents < charge) {
