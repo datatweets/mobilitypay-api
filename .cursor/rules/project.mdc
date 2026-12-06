@@ -1,0 +1,10 @@
+---
+description: Core conventions for the MobilityPay workshop API
+alwaysApply: true
+---
+
+- Money is integer cents; never fractional.
+- SQL must use bound parameters; never string concatenation.
+- Wallet routes must use `requireWalletOwner` (see `src/auth.js`).
+- Run `npm test` after changes; do not modify existing tests to make them pass.
+- Keep changes small; explain what changed and why.
