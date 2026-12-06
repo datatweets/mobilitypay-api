@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": { "type": "string", "enum": ["PASS", "FAIL"] },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "problem": { "type": "string" }
+        },
+        "required": ["file", "line", "problem"]
+      }
+    }
+  },
+  "required": ["verdict", "findings"]
+}

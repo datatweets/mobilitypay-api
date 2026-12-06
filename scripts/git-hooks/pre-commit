@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+// Git pre-commit hook: a quick AI check of the staged changes before they become a commit.
+// Install once:  npm run hooks:install      Skip once:  SKIP_AI_PRECOMMIT=1 git commit ...
+// It blocks only on the rules in .github/ai/pre-commit.md. If Claude Code is missing, slow or
+// unavailable, it warns and lets the commit through: an outage must never stop your work.
+const fs = require('fs');
+const path = require('path');
+const { execFileSync, spawnSync } = require('child_process');
+
+const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+const diff = execFileSync('git', ['diff', '--cached', '--', 'src', 'tests', 'scripts'], { cwd: root, encoding: 'utf8' });
+if (!diff.trim() || process.env.SKIP_AI_PRECOMMIT) process.exit(0);
+
+const say = (line) => process.stderr.write(`[ai pre-commit] ${line}\n`);
+const prompt = fs.readFileSync(path.join(root, '.github/ai/pre-commit.md'), 'utf8');
+const schema = fs.readFileSync(path.join(root, '.github/ai/pre-commit.schema.json'), 'utf8');
+const args = ['-p', prompt, '--output-format', 'json', '--json-schema', schema,
+  '--model', process.env.CLAUDE_MODEL || 'claude-opus-5-5',
+  '--permission-mode', 'dontAsk', '--allowedTools', 'Read,Grep,Glob',
+  '--max-turns', '6', '--max-budget-usd', '0.5'];
+// With an API key, bare mode starts fastest. With a Claude subscription login, keep the normal
+// mode but switch off this project's own hooks for the check.
+if (process.env.ANTHROPIC_API_KEY) args.unshift('--bare');
+else args.push('--settings', '{"disableAllHooks": true}');
+
+say('Checking the staged diff with Claude...');
+const run = spawnSync('claude', args, { cwd: root, input: diff, encoding: 'utf8', timeout: 120000 });
+if (run.error || run.status !== 0) {
+  say(`Claude Code did not finish (${run.error ? run.error.code : `exit ${run.status}`}). Commit allowed; run npm run gate yourself.`);
+  process.exit(0);
+}
+let out;
+try {
+  out = JSON.parse(run.stdout).structured_output;
+} catch {
+  out = null;
+}
+if (!out) {
+  say('No verdict came back. Commit allowed; run npm run gate yourself.');
+  process.exit(0);
+}
+if (out.verdict === 'PASS') {
+  say('PASS: no blocking problems in the staged diff.');
+  process.exit(0);
+}
+say('FAIL: the commit is blocked.');
+for (const f of out.findings) say(`  ${f.file}:${f.line}  ${f.problem}`);
+say('Fix and stage again, or skip this check once with SKIP_AI_PRECOMMIT=1 if you are sure.');
+process.exit(1);

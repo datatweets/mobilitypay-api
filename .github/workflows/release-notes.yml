@@ -1,0 +1,51 @@
+name: release-notes
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLAUDE_MODEL: claude-opus-5-5
+      HAS_AI_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Find the previous release
+        run: |
+          prev="$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)"
+          if [ -n "$prev" ]; then
+            label="\`$prev\`"
+          else
+            prev="$(git rev-list --max-parents=0 HEAD | tail -n 1)"
+            label="the first commit (\`$(git rev-parse --short "$prev")\`)"
+          fi
+          echo "PREV_LABEL=$label" >> "$GITHUB_ENV"
+          git log --no-merges --format='- %s%n%b' "$prev..$TAG" > commits.txt
+          cat commits.txt
+      - name: Install Claude Code
+        if: env.HAS_AI_KEY == 'true'
+        run: npm install -g @anthropic-ai/claude-code@stable
+      - name: Write the release notes with Claude
+        if: env.HAS_AI_KEY == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          claude --bare -p "$(cat .github/ai/release-notes.md)" \
+            --model "$CLAUDE_MODEL" --permission-mode dontAsk \
+            --max-turns 3 --max-budget-usd 0.5 --output-format json \
+            < commits.txt > notes.json
+          jq -r '.result' notes.json > notes.md
+      - name: Plain notes without an API key
+        if: env.HAS_AI_KEY != 'true'
+        run: cp commits.txt notes.md
+      - name: Publish the release
+        run: |
+          printf '\n---\nChanges since %s. Drafted by Claude from the commit messages; reviewed by a human before announcing.\n' "$PREV_LABEL" >> notes.md
+          gh release create "$TAG" --title "MobilityPay API $TAG" --notes-file notes.md --verify-tag

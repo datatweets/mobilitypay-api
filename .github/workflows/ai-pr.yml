@@ -1,0 +1,95 @@
+name: ai-pr
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+  pull-requests: write
+concurrency:
+  group: ai-pr-${{ github.event.pull_request.number }}-${{ github.event.action == 'edited' }}
+  cancel-in-progress: true
+env:
+  CLAUDE_MODEL: claude-opus-5-5
+  HAS_AI_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+  PR: ${{ github.event.pull_request.number }}
+  BASE: ${{ github.event.pull_request.base.sha }}
+
+jobs:
+  # First-pass AI review of the diff. Read-only tools, a turn limit and a cost cap.
+  review:
+    if: github.event.action != 'edited'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No API key
+        if: env.HAS_AI_KEY != 'true'
+        run: echo "::notice::ANTHROPIC_API_KEY is not set, so the AI review is skipped."
+      - name: Install Claude Code
+        if: env.HAS_AI_KEY == 'true'
+        run: npm install -g @anthropic-ai/claude-code@stable
+      - name: AI review of the diff
+        if: env.HAS_AI_KEY == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff "$BASE"...HEAD > pr.diff
+          claude --bare -p "$(cat .github/ai/review.md)" \
+            --append-system-prompt-file AGENTS.md \
+            --model "$CLAUDE_MODEL" --permission-mode dontAsk --allowedTools "Read,Grep,Glob" \
+            --max-turns 15 --max-budget-usd 1 --output-format json \
+            < pr.diff > review.json
+          jq -r '.result' review.json > review.md
+          printf '\n<sub>%s · cost about $%.2f</sub>\n' "$CLAUDE_MODEL" "$(jq -r '.total_cost_usd' review.json)" >> review.md
+          cat review.md >> "$GITHUB_STEP_SUMMARY"
+          .github/ai/upsert-comment.sh ai-review review.md
+
+  # PR quality check: structured PASS or FAIL against the team's PR rules. A FAIL fails the check.
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: No API key
+        if: env.HAS_AI_KEY != 'true'
+        run: echo "::notice::ANTHROPIC_API_KEY is not set, so the PR quality check is skipped."
+      - name: Install Claude Code
+        if: env.HAS_AI_KEY == 'true'
+        run: npm install -g @anthropic-ai/claude-code@stable
+      - name: PR quality check
+        if: env.HAS_AI_KEY == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Read the title and description now, not from the event: they may have been edited since.
+          PR_TITLE="$(gh pr view "$PR" --json title --jq .title)"
+          PR_BODY="$(gh pr view "$PR" --json body --jq .body)"
+          {
+            echo "# Title"; echo "$PR_TITLE"; echo
+            echo "# Description"; echo "${PR_BODY:-(empty)}"; echo
+            echo "# Diff stat"; git diff --stat "$BASE"...HEAD; echo
+            echo "# Diff"; git diff "$BASE"...HEAD
+          } > pr-context.md
+          claude --bare -p "$(cat .github/ai/pr-quality.md)" \
+            --append-system-prompt-file AGENTS.md \
+            --model "$CLAUDE_MODEL" --permission-mode dontAsk --allowedTools "Read,Grep,Glob" \
+            --max-turns 10 --max-budget-usd 1 --output-format json \
+            --json-schema "$(cat .github/ai/pr-quality.schema.json)" \
+            < pr-context.md > quality.json
+          verdict="$(jq -r '.structured_output.verdict // "ERROR"' quality.json)"
+          {
+            echo "## PR quality check: $verdict"; echo
+            echo "| Check | Result | Reason |"; echo "|---|---|---|"
+            jq -r '.structured_output.checks[]? | "| \(.name) | \(if .result == "pass" then "✅ pass" else "❌ fail" end) | \(.reason) |"' quality.json
+            echo; jq -r '.structured_output.summary // .result' quality.json
+            printf '\n<sub>%s · cost about $%.2f</sub>\n' "$CLAUDE_MODEL" "$(jq -r '.total_cost_usd' quality.json)"
+          } > quality.md
+          cat quality.md >> "$GITHUB_STEP_SUMMARY"
+          .github/ai/upsert-comment.sh pr-quality quality.md
+          if [ "$verdict" != "PASS" ]; then echo "::error::PR quality check: $verdict"; exit 1; fi

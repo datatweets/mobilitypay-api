@@ -28,6 +28,7 @@ The workshop moves through these tags. Work on your own local branches; you neve
 | `m5-bugfix` | Rounding bug fixed | 40 | Module 6 |
 | `m6-refactor` | Payment logic restructured | 47 | Module 7 |
 | `m7-security` | Security issues fixed | 52 | Reference end state |
+| `m9-pipeline` | Bonus: Claude Code in CI/CD, release notes and hooks | 52 | Bonus Module 9 |
 
 ```bash
 git checkout -b my-refund-feature m3-spec   # start a branch from a save point
@@ -79,3 +80,19 @@ CLAUDE.md               Imports AGENTS.md for Claude Code
 ## Quality gate
 
 `npm run gate` runs the tests plus policy checks (no SQL built from strings, ownership check on wallet routes, no debug leftovers). It fails on tags before `m7-security` because it finds the workshop's seeded defects. CI runs it on every pull request (`.github/workflows/gate.yml`).
+
+## Bonus: AI in the pipeline (`m9-pipeline`)
+
+This save point adds Claude Code to the delivery pipeline. Everything runs on your own copy of the repository, with your own API key stored as a GitHub secret.
+
+| File | What it does |
+|---|---|
+| `.github/workflows/gate.yml` | Runs the gate; when it fails, Claude explains why in the run summary and on the pull request |
+| `.github/workflows/ai-pr.yml` | On every pull request: a first-pass AI review comment and a PR quality check that can fail the build |
+| `.github/workflows/release-notes.yml` | On a `v*` tag: Claude drafts the release notes from the commits and publishes a GitHub release |
+| `.github/ai/` | The prompts and JSON schemas the workflows use: review them like code |
+| `.claude/settings.json`, `.claude/hooks/` | Claude Code hooks: block edits to existing tests and secret files, check syntax after edits, keep Claude working while the gate fails |
+| `scripts/git-hooks/pre-commit` | A git pre-commit hook that checks the staged diff with Claude. Install it with `npm run hooks:install` |
+
+The workflows run Claude in `--bare` mode with read-only tools, a turn limit and a cost cap, and skip the AI steps when no `ANTHROPIC_API_KEY` secret is set. Step-by-step instructions are in Bonus Module 9 of the workshop materials.
+

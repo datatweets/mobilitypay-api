@@ -3,9 +3,16 @@ on:
   pull_request:
   push:
     branches: [main]
+permissions:
+  contents: read
+  pull-requests: write
 jobs:
   gate:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HAS_AI_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+      CLAUDE_MODEL: claude-opus-5-5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,4 +23,40 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Quality gate (tests + policy checks)
-        run: BASE=origin/main npm run gate
+        shell: bash
+        run: |
+          set -o pipefail
+          BASE=origin/main npm run gate 2>&1 | tee gate-output.txt
+
+      # Runs only when the gate failed. Claude reads the gate output and the code (read-only)
+      # and explains the failure in the run summary and, for a pull request, in a comment.
+      - name: Install Claude Code
+        if: failure() && env.HAS_AI_KEY == 'true'
+        run: npm install -g @anthropic-ai/claude-code@stable
+      - name: Explain the failure with Claude
+        if: failure() && env.HAS_AI_KEY == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          claude --bare -p "$(cat .github/ai/explain-failure.md)" \
+            --append-system-prompt-file AGENTS.md \
+            --model "$CLAUDE_MODEL" --permission-mode dontAsk --allowedTools "Read,Grep,Glob" \
+            --max-turns 15 --max-budget-usd 1 --output-format json \
+            < gate-output.txt > explain.json
+          jq -r '.result' explain.json > explain.md
+          printf '\n<sub>%s · cost about $%.2f</sub>\n' "$CLAUDE_MODEL" "$(jq -r '.total_cost_usd' explain.json)" >> explain.md
+          cat explain.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$PR" ]; then .github/ai/upsert-comment.sh gate-explain explain.md; fi
+
+      # When the gate passes again, replace an earlier explanation so the pull request shows the current state.
+      - name: Mark an earlier explanation as resolved
+        if: success() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          printf '## Gate passes ✅\n\nThe quality gate passes on commit %s. The earlier explanation no longer applies.\n' "${GITHUB_SHA:0:7}" > resolved.md
+          .github/ai/upsert-comment.sh --update-only gate-explain resolved.md
+

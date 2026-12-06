@@ -7,7 +7,8 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "jest --runInBand",
-    "gate": "node scripts/gate.js"
+    "gate": "node scripts/gate.js",
+    "hooks:install": "git config core.hooksPath scripts/git-hooks"
   },
   "engines": {
     "node": ">=20"

@@ -29,3 +29,7 @@ Synthetic Node.js payments API. Do not add real personal data, secrets or real m
 - Specs live in `specs/`; templates in `specs/templates/`. A feature starts with a spec, then tests, then code.
 - Step-by-step guides are in `docs/playbooks/`; reusable prompts are skills in `.claude/skills/` (type `/`).
 - Keep out-of-scope findings on a parking-lot list; do not fix them in the current change.
+
+## Automation (save point m9-pipeline)
+- Hooks in `.claude/settings.json` block edits to existing tests and to secret files, check syntax after each edit, and keep you working while `npm run gate` fails. Work with them; never edit or disable them.
+- CI in `.github/workflows/` runs the gate, an AI review and a PR quality check on every pull request, and writes release notes for `v*` tags. The prompts are in `.github/ai/`.
